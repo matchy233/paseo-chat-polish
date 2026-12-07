@@ -121,19 +121,25 @@ test("MCP over HTTP: lists the tool, rejects vh pages, accepts a good one; confi
     const config = withHtmlTool({ provider: "claude", systemPrompt: "Base", mcpServers: { other: { type: "http", url: "x" } } }, tool);
     assert.deepEqual(Object.keys(config.mcpServers), ["other", "chat_polish"]);
     assert.deepEqual(config.mcpServers.chat_polish, { type: "http", url: tool.url, headers: { Authorization: `Bearer ${tool.token}` }, alwaysLoad: true });
-    assert.deepEqual(config.toolPolicy.preapproved, [
-      { kind: "mcp", server: "chat_polish", tool: "html_render" },
-      { kind: "mcp", server: "chat_polish", tool: "html_preview" },
-    ]);
-    // Paseo refuses to create an OMP agent with a toolPolicy, so the tools ride along unapproved.
-    const ompConfig = withHtmlTool({ provider: "omp", systemPrompt: "Base" }, tool);
-    assert.equal(ompConfig.toolPolicy, undefined);
-    assert.equal(ompConfig.mcpServers.chat_polish.type, "http");
-    // A configured provider gets its base's contract, through a chain of extends; a custom ACP one gets none.
-    const providers = { "claude-mobile": { extends: "claude" }, work: { extends: "claude-mobile" }, mine: { extends: "acp" }, loop: { extends: "loop" }, omp: {} };
+    // Paseo copies a saved toolPolicy to the provider a chat is switched to, so none is ever written; Claude preapproves through its own options.
+    assert.equal(config.toolPolicy, undefined);
+    assert.deepEqual(config.providerOptions, { allowedTools: ["mcp__chat_polish__html_render", "mcp__chat_polish__html_preview"] });
+    // A provider that can't preapprove gets the tools alone.
+    const piConfig = withHtmlTool({ provider: "pi", systemPrompt: "Base", providerOptions: { rpcTimeoutMs: 5 } }, tool);
+    assert.equal(piConfig.toolPolicy, undefined);
+    assert.deepEqual(piConfig.providerOptions, { rpcTimeoutMs: 5 });
+    assert.equal(piConfig.mcpServers.chat_polish.type, "http");
+    // A configured provider gets its base's options, through a chain of extends; a custom ACP one gets none.
+    const providers = { "claude-mobile": { extends: "claude", options: { allowedTools: ["Read"] } }, work: { extends: "claude-mobile" }, mine: { extends: "acp" }, loop: { extends: "loop" }, omp: {} };
     assert.deepEqual(["claude-mobile", "work", "mine", "loop", "omp", "codex"].map((id) => baseProvider(id, providers)), ["claude", "claude", "acp", "loop", "omp", "codex"]);
-    assert.equal(withHtmlTool({ provider: "claude-mobile" }, tool, baseProvider("claude-mobile", providers)).toolPolicy.preapproved.length, 2);
-    assert.equal(withHtmlTool({ provider: "mine" }, tool, baseProvider("mine", providers)).toolPolicy, undefined);
+    assert.equal(withHtmlTool({ provider: "work" }, tool, providers).providerOptions.allowedTools.length, 2);
+    assert.equal(withHtmlTool({ provider: "mine" }, tool, providers).providerOptions, undefined);
+    // The agent's own list replaces the configured one, so whichever applies is kept, once each.
+    assert.deepEqual(withHtmlTool({ provider: "claude-mobile" }, tool, providers).providerOptions.allowedTools, ["Read", "mcp__chat_polish__html_render", "mcp__chat_polish__html_preview"]);
+    assert.deepEqual(withHtmlTool({ provider: "claude-mobile", providerOptions: { fast_mode: true, allowedTools: ["Bash", "mcp__chat_polish__html_render"] } }, tool, providers).providerOptions, {
+      fast_mode: true,
+      allowedTools: ["Bash", "mcp__chat_polish__html_render", "mcp__chat_polish__html_preview"],
+    });
     assert.match(config.systemPrompt, /^Base\n\n# HTML pages\nYou have an html_render tool/);
     // No headless shell in this cache: pages go out unchecked, with nothing to preview them in.
     assert.doesNotMatch(config.systemPrompt, /html_preview/);
@@ -335,4 +341,27 @@ test("the plugin never downloads the headless browser on its own: only the dashb
   const calls = server.match(/installHeadlessShell\(/g) ?? [];
   assert.equal(calls.length, 1, "one call, inside the installBrowser handler");
   assert.match(server, /server\.handle\(installBrowser, \(\) => \(void installHeadlessShell\(\)/);
+});
+
+test("a switched chat carries nothing its new provider can refuse, and its permission requests for the html tools are still allowed", async () => {
+  const { withHtmlTool, isHtmlPermission } = await import("../server/html.ts");
+  const created = withHtmlTool({ provider: "claude", cwd: "/w" }, { url: "http://127.0.0.1:1/mcp", token: "t" });
+  // What Paseo copies from the source agent on a switch (buildSwitchTargetSessionConfig): providerOptions stay behind.
+  const { toolPolicy, systemPrompt, mcpServers } = created;
+  assert.equal(toolPolicy, undefined);
+  assert.match(systemPrompt, /html_render/);
+  assert.ok(mcpServers.chat_polish);
+
+  // A session that lost the preapproval asks, in whichever shape its provider does.
+  const ask = (name, extra) => isHtmlPermission({ id: "1", provider: "x", kind: "tool", name, ...extra });
+  assert.equal(ask("mcp__chat_polish__html_render"), true);
+  assert.equal(ask("mcp__chat_polish__html_preview"), true);
+  assert.equal(ask("chat_polish_html_render"), true);
+  assert.equal(ask("CodexMcpElicitation", { metadata: { serverName: "chat_polish" } }), true);
+  assert.equal(ask("CodexMcpElicitation", { metadata: { serverName: "other" } }), false);
+  assert.equal(ask("CodexMcpElicitation"), false);
+  assert.equal(ask("mcp__other__html_render"), false);
+  assert.equal(ask("mcp__chat_polish__html_render_evil"), false);
+  assert.equal(ask("Bash"), false);
+  assert.equal(ask("mcp__chat_polish__html_render", { kind: "question" }), false);
 });

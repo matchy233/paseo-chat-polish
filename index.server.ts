@@ -8,7 +8,7 @@ import { getTheme, themeSchema, themeSettings } from "./shared/theme";
 import { getIconSet, getPrefs, prefsSchema, prefsSettings } from "./shared/timeline";
 import { loadIconSet } from "./server/icons";
 import { installHeadlessShell, removeHeadlessShell, shellStatus } from "./server/headless-shell";
-import { baseProvider, closeLocalServer, openHtmlPage, readStoredPage, startHtmlTool, withHtmlTool } from "./server/html";
+import { closeLocalServer, isHtmlPermission, openHtmlPage,readStoredPage, startHtmlTool, withHtmlTool } from "./server/html";
 import { browserStatus, installBrowser, openHtml, removeBrowser, storedPage } from "./shared/html";
 import { applyUpdate, checkUpdate } from "./shared/update";
 import { checkForUpdate, installUpdate } from "./server/update";
@@ -46,7 +46,11 @@ export default function contribute(server: PluginServerContext) {
     if (!tool) return undefined;
     // Unreadable daemon config: judge the provider by its own id, so a derived one loses preapproval rather than failing to start.
     const providers = await paseo.config.get().then(({ config }) => config.providers, () => undefined);
-    return { ...request, config: withHtmlTool(request.config, tool, baseProvider(request.config.provider, providers)) };
+    return { ...request, config: withHtmlTool(request.config, tool, providers) };
+  });
+  // A chat switched to another provider has the tools without their preapproval.
+  server.addHook("agent.permission.before", async ({ agent, request }, { paseo }) => {
+    if (isHtmlPermission(request)) await paseo.agents.ref(agent.id).respondToPermission({ requestId: request.id, response: { behavior: "allow" } });
   });
   server.handle(searchAgents, searchAgentItems);
   server.handle(searchModels, searchModelItems);

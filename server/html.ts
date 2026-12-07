@@ -221,8 +221,9 @@ function previewAnswer(problem: string | undefined, check: PageCheck | undefined
   return { content: [{ type: "text", text }, ...shot], isError: false };
 }
 
-/** Providers whose agents may preapprove exact MCP tools (`PROVIDER_CONTRACTS` in Paseo's provider-registry.ts); Paseo refuses to create an agent on any other with a toolPolicy. */
-const PREAPPROVES = new Set(["claude", "codex", "opencode"]);
+const HTML_TOOLS = [HTML_TOOL, HTML_PREVIEW_TOOL];
+// Claude's name for an MCP tool: what allowedTools takes, and what its permission requests carry.
+const claudeName = (tool: string) => `mcp__${HTML_SERVER}__${tool}`;
 
 /** The provider a configured one finally extends, as Paseo resolves its contract: `claude-mobile` → `claude`, a custom ACP one → `acp`. */
 export function baseProvider(provider: string, providers: Record<string, Record<string, unknown>> = {}): string {
@@ -235,16 +236,35 @@ export function baseProvider(provider: string, providers: Record<string, Record<
   }
 }
 
-/** A new agent's config with the tools added, preapproved where its base provider allows it so calling them never asks for permission, loaded up front on Claude, and its rules appended to the system prompt. */
-export function withHtmlTool(config: AgentSessionConfig, { url, token }: { url: string; token: string }, base = config.provider): AgentSessionConfig {
+type Providers = Record<string, Record<string, unknown>>;
+
+/** The agent's options with the tools allowed. A list of its own replaces the configured one, so whichever applies is carried over. */
+function allowHtmlTools(config: AgentSessionConfig, providers: Providers = {}) {
+  const configured = providers[config.provider]?.options as { allowedTools?: unknown } | undefined;
+  const current = config.providerOptions?.allowedTools ?? configured?.allowedTools;
+  return { ...config.providerOptions, allowedTools: [...new Set([...(Array.isArray(current) ? current : []), ...HTML_TOOLS.map(claudeName)])] };
+}
+
+/**
+ * A new agent's config with the tools added, loaded up front and preapproved on Claude, and its rules appended to the system prompt.
+ * Never a toolPolicy: Paseo copies it to the provider a chat is switched to, and one that can't preapprove then fails to start. It leaves
+ * providerOptions behind, and answering isHtmlPermission covers every session without them.
+ */
+export function withHtmlTool(config: AgentSessionConfig, { url, token }: { url: string; token: string }, providers?: Providers): AgentSessionConfig {
   return {
     ...config,
     mcpServers: { ...config.mcpServers, [HTML_SERVER]: { type: "http", url, headers: { Authorization: `Bearer ${token}` }, alwaysLoad: true } },
-    ...(PREAPPROVES.has(base) && {
-      toolPolicy: { ...config.toolPolicy, preapproved: [...(config.toolPolicy?.preapproved ?? []), ...[HTML_TOOL, HTML_PREVIEW_TOOL].map((tool) => ({ kind: "mcp" as const, server: HTML_SERVER, tool }))] },
-    }),
-    systemPrompt: [config.systemPrompt, headlessShell() ? SYSTEM_PROMPT.replace("\n\nYour reply", `\n${PREVIEW_RULE}\n\nYour reply`) : SYSTEM_PROMPT].filter(Boolean).join("\n\n"),
+    ...(baseProvider(config.provider, providers) === "claude" && { providerOptions: allowHtmlTools(config, providers) }),
+    systemPrompt: [config.systemPrompt,headlessShell() ? SYSTEM_PROMPT.replace("\n\nYour reply", `\n${PREVIEW_RULE}\n\nYour reply`) : SYSTEM_PROMPT].filter(Boolean).join("\n\n"),
   };
+}
+
+/** Whether a pending permission request is for one of the tools, as Claude, OpenCode or Codex asks. */
+export function isHtmlPermission({ kind, name, metadata }: { kind: string; name: string; metadata?: Record<string, unknown> }) {
+  if (kind !== "tool") return false;
+  // Codex asks through an MCP elicitation that names only the server; these tools never elicit, so it is an approval of one of them.
+  if (name === "CodexMcpElicitation") return metadata?.serverName === HTML_SERVER;
+  return HTML_TOOLS.some((tool) => name === claudeName(tool) || name === `${HTML_SERVER}_${tool}`);
 }
 
 // ---- The local server: the tool for agents, and pages for the system browser ----
