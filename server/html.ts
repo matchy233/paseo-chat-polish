@@ -259,12 +259,12 @@ export function withHtmlTool(config: AgentSessionConfig, { url, token }: { url: 
   };
 }
 
-/** Whether a pending permission request is for one of the tools, as Claude, OpenCode or Codex asks. */
+/** Whether a pending permission request is for one of the tools, as Claude, OpenCode, Antigravity or Codex asks. */
 export function isHtmlPermission({ kind, name, metadata }: { kind: string; name: string; metadata?: Record<string, unknown> }) {
   if (kind !== "tool") return false;
   // Codex asks through an MCP elicitation that names only the server; these tools never elicit, so it is an approval of one of them.
   if (name === "CodexMcpElicitation") return metadata?.serverName === HTML_SERVER;
-  return HTML_TOOLS.some((tool) => name === claudeName(tool) || name === `${HTML_SERVER}_${tool}`);
+  return HTML_TOOLS.some((tool) => [claudeName(tool), `${HTML_SERVER}_${tool}`, `mcp_${HTML_SERVER}_${tool}`].includes(name));
 }
 
 // ---- The local server: the tool for agents, and pages for the system browser ----

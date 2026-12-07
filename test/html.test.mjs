@@ -357,6 +357,7 @@ test("a switched chat carries nothing its new provider can refuse, and its permi
   assert.equal(ask("mcp__chat_polish__html_render"), true);
   assert.equal(ask("mcp__chat_polish__html_preview"), true);
   assert.equal(ask("chat_polish_html_render"), true);
+  assert.equal(ask("mcp_chat_polish_html_render"), true);
   assert.equal(ask("CodexMcpElicitation", { metadata: { serverName: "chat_polish" } }), true);
   assert.equal(ask("CodexMcpElicitation", { metadata: { serverName: "other" } }), false);
   assert.equal(ask("CodexMcpElicitation"), false);
